@@ -1125,8 +1125,8 @@ tbody td { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
     <div id="overlay-logo">GRIFFOULIERE</div>
     <h2>Estado Operativo de Flota</h2>
     <p>Ingresá con tu usuario y contraseña</p>
-    <input type="text" id="login-user" placeholder="Usuario" autocomplete="off">
-    <input type="password" id="login-pass" placeholder="Contraseña" onkeydown="if(event.key==='Enter') intentarLogin()">
+    <input type="text" id="login-user" placeholder="Usuario" autocomplete="username">
+    <input type="password" id="login-pass" placeholder="Contraseña" autocomplete="current-password" onkeydown="if(event.key==='Enter') intentarLogin()">
     <button id="btn-login" onclick="intentarLogin()">Ingresar</button>
     <div id="login-error"></div>
   </div>
@@ -1169,12 +1169,8 @@ tbody td { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
       <div class="filtro-group" id="dd-wrap-taller"></div>
       <div class="filtro-group" id="dd-wrap-tipomant"></div>
       <div class="filtro-group" id="dd-wrap-duracion"></div>
-      <div class="filtro-group">
-        <input type="text" id="f-interno" placeholder="🔍 Interno">
-      </div>
-      <div class="filtro-group">
-        <input type="text" id="f-patente" placeholder="🔍 Patente">
-      </div>
+      <div class="filtro-group" id="dd-wrap-interno"></div>
+      <div class="filtro-group" id="dd-wrap-patente"></div>
       <button id="btn-limpiar">✕ Limpiar</button>
     </div>
     <div class="filtro-tags" id="active-tags"></div>
@@ -1681,6 +1677,8 @@ setInterval(() => {
 }, 8 * 60 * 1000);
 
 async function intentarLogin() {
+  // Pequeño delay para que el navegador termine el autocompletado
+  await new Promise(r => setTimeout(r, 50));
   const u = document.getElementById('login-user').value.trim();
   const p = document.getElementById('login-pass').value.trim();
   const errEl = document.getElementById('login-error');
@@ -1825,7 +1823,9 @@ const DD_CONFIG = [
   { id: 'grupo',    campo: 'grupo',        label: 'Grupo',         wrap: 'dd-wrap-grupo',    fijas: null },
   { id: 'taller',   campo: 'nombreTaller', label: 'Taller',        wrap: 'dd-wrap-taller',   fijas: null },
   { id: 'tipomant', campo: 'tipoMant',     label: 'Tipo Mant.',    wrap: 'dd-wrap-tipomant', fijas: ['Correctivo','Preventivo'] },
-  { id: 'duracion', campo: 'detalleMant',  label: 'Duración',      wrap: 'dd-wrap-duracion', fijas: ['MANT.CORTO','MANT.MEDIANO','MANT.LARGO'] }
+  { id: 'duracion', campo: 'detalleMant',  label: 'Duración',      wrap: 'dd-wrap-duracion', fijas: ['MANT.CORTO','MANT.MEDIANO','MANT.LARGO'] },
+  { id: 'interno',  campo: 'interno',      label: 'Interno',       wrap: 'dd-wrap-interno',  fijas: null },
+  { id: 'patente',  campo: 'patente',      label: 'Patente',       wrap: 'dd-wrap-patente',  fijas: null }
 ];
 
 // Estado de selecciones
@@ -1969,7 +1969,7 @@ function poblarFiltros() {
     if (cfg.fijas) {
       opciones = cfg.fijas;
     } else {
-      opciones = [...new Set(DATOS.map(d => d[cfg.campo]).filter(v => v))].sort();
+      opciones = [...new Set(DATOS.map(d => d[cfg.campo]).filter(v => v))].sort((a,b) => String(a).localeCompare(String(b), 'es', {numeric:true}));
     }
     crearDropdown(cfg, opciones);
   });
@@ -1988,8 +1988,8 @@ function aplicarFiltros() {
   const ftaller = getSeleccionados('taller');
   const ftipom  = getSeleccionados('tipomant');
   const fdur    = getSeleccionados('duracion');
-  const fint    = document.getElementById('f-interno').value.trim().toUpperCase();
-  const fpat    = document.getElementById('f-patente').value.trim().toUpperCase();
+  const fint    = getSeleccionados('interno');
+  const fpat    = getSeleccionados('patente');
 
   FILTRADOS = DATOS.filter(d => {
     if (ftipo.length   && !ftipo.includes(d.tipo)) return false;
@@ -2000,8 +2000,8 @@ function aplicarFiltros() {
     if (ftaller.length && !ftaller.includes(d.nombreTaller)) return false;
     if (ftipom.length  && !ftipom.includes(d.tipoMant)) return false;
     if (fdur.length    && !fdur.some(fd => d.detalleMant.toUpperCase().includes(fd.replace('.','').toUpperCase()))) return false;
-    if (fint && !d.interno.toUpperCase().includes(fint)) return false;
-    if (fpat && !d.patente.toUpperCase().includes(fpat)) return false;
+    if (fint.length && !fint.includes(d.interno)) return false;
+    if (fpat.length && !fpat.includes(d.patente)) return false;
     return true;
   });
 
@@ -2051,11 +2051,6 @@ function refrescar() {
   }, 80);
 }
 
-// Eventos texto libre
-['f-interno','f-patente'].forEach(id => {
-  document.getElementById(id)?.addEventListener('input', refrescar);
-});
-
 document.getElementById('btn-limpiar').addEventListener('click', () => {
   DD_CONFIG.forEach(cfg => {
     DD_STATE[cfg.id].clear();
@@ -2063,8 +2058,6 @@ document.getElementById('btn-limpiar').addEventListener('click', () => {
     // desmarcar checkboxes
     document.querySelectorAll(`#dd-opts-${cfg.id} input[type=checkbox]`).forEach(cb => cb.checked = false);
   });
-  document.getElementById('f-interno').value = '';
-  document.getElementById('f-patente').value = '';
   refrescar();
 });
 
@@ -2311,10 +2304,34 @@ function renderTarjetasMobile(datos) {
 // ════════════════════════════════════════════════════════════
 // TAB DESCUENTO — unidades con DESCUENTO = SI
 // ════════════════════════════════════════════════════════════
+let SORT_DESC = { col: 'diasMant', dir: 'desc' };
+const DESC_COLS_ORDEN = ['interno','patente','tipo','centroCosto','estado','diasMant','tipoTaller','nombreTaller','fComprometida','motivoBaja','motivoDemora'];
+(function initOrdenDescuento() {
+  const ths = document.querySelectorAll('#descuento-tabla thead th');
+  ths.forEach((th, i) => {
+    if (!DESC_COLS_ORDEN[i]) return;
+    th.dataset.dcol = DESC_COLS_ORDEN[i];
+    th.style.cursor = 'pointer';
+    th.style.userSelect = 'none';
+    th.dataset.label = th.textContent.trim();
+  });
+  document.querySelector('#descuento-tabla thead')?.addEventListener('click', e => {
+    const th = e.target.closest('th[data-dcol]');
+    if (!th) return;
+    const col = th.dataset.dcol;
+    if (SORT_DESC.col === col) SORT_DESC.dir = SORT_DESC.dir === 'asc' ? 'desc' : 'asc';
+    else { SORT_DESC.col = col; SORT_DESC.dir = 'asc'; }
+    renderDescuentoTab(FILTRADOS);
+  });
+})();
+
 function renderDescuentoTab(datos) {
-  const unidades = datos
-    .filter(d => (d.descuento || '').toUpperCase().trim() === 'SI')
-    .sort((a,b) => parseDias(b.diasMant) - parseDias(a.diasMant));
+  const unidades = ordenarPor(
+    datos.filter(d => (d.descuento || '').toUpperCase().trim() === 'SI'),
+    SORT_DESC.col, SORT_DESC.dir);
+  document.querySelectorAll('#descuento-tabla thead th[data-dcol]').forEach(th => {
+    th.textContent = th.dataset.label + flechaOrden(th.dataset.dcol === SORT_DESC.col, SORT_DESC.dir);
+  });
 
   document.getElementById('descuento-count').textContent = unidades.length + ' unidades';
   const tbody = document.getElementById('descuento-body');
@@ -2385,22 +2402,52 @@ function renderDescuentoTab(datos) {
   bindEditableEvents();
 }
 
+// Click en encabezados de Detalle Flota
+document.querySelector('#tabla-detalle thead')?.addEventListener('click', e => {
+  const th = e.target.closest('th[data-col]');
+  if (!th) return;
+  const col = th.dataset.col;
+  if (SORT.col === col) SORT.dir = SORT.dir === 'asc' ? 'desc' : 'asc';
+  else { SORT.col = col; SORT.dir = 'asc'; }
+  renderTablaDetalle(FILTRADOS);
+});
+
 // ── Renderizado virtual de tabla — solo renderiza filas visibles ──
 const TABLA_PAGE_SIZE = 60; // filas por lote
 let TABLA_SORTED = [];      // datos ordenados completos
 let TABLA_OFFSET = 0;       // cuántas filas ya renderizadas
 let TABLA_LOADING = false;
 
+// ── Ordenamiento genérico por columna (números, fechas y texto; vacíos siempre al final) ──
+const CAMPOS_FECHA = ['fUltimaAlta','fBaja','fNuevaAlta','fComprometida'];
+const CAMPOS_NUM   = ['diasMant','diasTrabajo'];
+function valorOrden(campo, d) {
+  const v = d[campo];
+  if (v === undefined || v === null || String(v).trim() === '' || String(v).trim() === '—') return null;
+  if (CAMPOS_NUM.includes(campo)) { const n = parseFloat(v); return isNaN(n) ? null : n; }
+  if (CAMPOS_FECHA.includes(campo)) { const f = parseFecha(limpiarFecha(String(v))); return f ? f.getTime() : null; }
+  return String(v).trim();
+}
+function ordenarPor(arr, campo, dir) {
+  const k = dir === 'asc' ? 1 : -1;
+  return [...arr].sort((a, b) => {
+    const va = valorOrden(campo, a), vb = valorOrden(campo, b);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * k;
+    return String(va).localeCompare(String(vb), 'es', {numeric:true, sensitivity:'base'}) * k;
+  });
+}
+function flechaOrden(activo, dir) { return activo ? (dir === 'asc' ? ' ▲' : ' ▼') : ' ⇅'; }
+
 function renderTablaDetalle(datos) {
   // Ordenar
-  TABLA_SORTED = [...datos];
-  if (SORT.col) {
-    TABLA_SORTED.sort((a,b) => {
-      const va = (a[SORT.col]||'').toString();
-      const vb = (b[SORT.col]||'').toString();
-      return SORT.dir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
-    });
-  }
+  TABLA_SORTED = SORT.col ? ordenarPor(datos, SORT.col, SORT.dir) : [...datos];
+  document.querySelectorAll('#tabla-detalle thead th[data-col]').forEach(th => {
+    th.classList.remove('asc','desc');
+    if (th.dataset.col === SORT.col) th.classList.add(SORT.dir);
+  });
 
   TABLA_OFFSET = 0;
   const tbody = document.getElementById('tabla-body');
@@ -2840,28 +2887,31 @@ function renderMantenimiento(datos) {
   }
 
   const COLS_MANT = [
-    {label:'Interno',       w:'100px'}, {label:'Patente',       w:'95px'},
-    {label:'Tipo',          w:'130px'}, {label:'Taller',        w:'75px'},
-    {label:'Nombre Taller', w:'160px'}, {label:'Días',          w:'55px'},
-    {label:'F. Comprometida',w:'95px'}, {label:'N° OT',         w:'90px'},
-    {label:'N° ST',         w:'90px'},  {label:'N° NP',         w:'90px'},
-    {label:'Estado Rep.',   w:'130px'},
-    {label:'Motivo Demora', w:'1fr'},   {label:'Motivo Baja',   w:'1fr'}
+    {campo:'interno',label:'Interno',       w:'100px'}, {campo:'patente',label:'Patente',       w:'95px'},
+    {campo:'tipo',label:'Tipo',          w:'130px'}, {campo:'tipoTaller',label:'Taller',        w:'75px'},
+    {campo:'nombreTaller',label:'Nombre Taller', w:'160px'}, {campo:'diasMant',label:'Días',          w:'55px'},
+    {campo:'fComprometida',label:'F. Comprometida',w:'95px'}, {campo:'nOT',label:'N° OT',         w:'90px'},
+    {campo:'nST',label:'N° ST',         w:'90px'},  {campo:'nNP',label:'N° NP',         w:'90px'},
+    {campo:'estadoRep',label:'Estado Rep.',   w:'130px'},
+    {campo:'motivoDemora',label:'Motivo Demora', w:'1fr'},   {campo:'motivoBaja',label:'Motivo Baja',   w:'1fr'}
   ];
   const GRID_MANT = COLS_MANT.map(c => c.w).join(' ');
 
   const COLS_DESC = [
-    {label:'Interno',       w:'90px'},   {label:'Patente',       w:'85px'},
-    {label:'Tipo',          w:'120px'},  {label:'Centro Costo',  w:'260px'},
-    {label:'Unidad Neg.',   w:'160px'},  {label:'Estado',        w:'120px'},
-    {label:'Días Mant.',    w:'60px'},   {label:'Taller',        w:'65px'},
-    {label:'Nombre Taller', w:'130px'},  {label:'F. Comprometida', w:'95px'},
-    {label:'Motivo Baja',   w:'450px'},  {label:'Motivo Demora', w:'450px'}
+    {campo:'interno',label:'Interno',       w:'90px'},   {campo:'patente',label:'Patente',       w:'85px'},
+    {campo:'tipo',label:'Tipo',          w:'120px'},  {campo:'centroCosto',label:'Centro Costo',  w:'260px'},
+    {campo:'unNegocio',label:'Unidad Neg.',   w:'160px'},  {campo:'estado',label:'Estado',        w:'120px'},
+    {campo:'diasMant',label:'Días Mant.',    w:'60px'},   {campo:'tipoTaller',label:'Taller',        w:'65px'},
+    {campo:'nombreTaller',label:'Nombre Taller', w:'130px'},  {campo:'fComprometida',label:'F. Comprometida', w:'95px'},
+    {campo:'motivoBaja',label:'Motivo Baja',   w:'450px'},  {campo:'motivoDemora',label:'Motivo Demora', w:'450px'}
   ];
   const GRID_DESC = COLS_DESC.map(c => c.w).join(' ');
 
   // ── Helper: construir grupo colapsable ──
-  const mkGrupo = (label, color, unidades, gridCols, buildRow) => {
+  const MANT_SORT = (window._MANT_SORT = window._MANT_SORT || {});
+  const mkGrupo = (label, color, unidadesIn, gridCols, buildRow) => {
+    const st = MANT_SORT[label] = MANT_SORT[label] || { col: 'diasMant', dir: 'desc' };
+    const unidades = unidadesIn;
     const seccion = document.createElement('div');
     seccion.style.marginBottom = '16px';
 
@@ -2887,13 +2937,29 @@ function renderMantenimiento(datos) {
     headerRow.innerHTML = gridCols.split(' ').map((_, i) => '<span>' + (i < Object.keys({}).length ? '' : '') + '</span>').join('');
     // Reemplazar con labels correctos
     const cols = gridCols === GRID_MANT ? COLS_MANT : COLS_DESC;
-    headerRow.innerHTML = cols.map(c => '<span>' + c.label + '</span>').join('');
-    wrapper.appendChild(headerRow);
-
-    unidades.forEach((d, idx) => {
-      const row = buildRow(d, idx);
-      wrapper.appendChild(row);
+    const pintarHeader = () => {
+      headerRow.innerHTML = cols.map(c => '<span data-campo="' + c.campo + '" style="cursor:pointer;user-select:none" title="Ordenar">' + c.label + flechaOrden(c.campo === st.col, st.dir) + '</span>').join('');
+    };
+    const pintarFilas = () => {
+      wrapper.querySelectorAll(':scope > .mant-fila').forEach(r => r.remove());
+      ordenarPor(unidades, st.col, st.dir).forEach((d, idx) => {
+        const row = buildRow(d, idx);
+        row.classList.add('mant-fila');
+        wrapper.appendChild(row);
+      });
+    };
+    headerRow.addEventListener('click', e => {
+      const sp = e.target.closest('span[data-campo]');
+      if (!sp) return;
+      const c = sp.dataset.campo;
+      if (st.col === c) st.dir = st.dir === 'asc' ? 'desc' : 'asc';
+      else { st.col = c; st.dir = 'asc'; }
+      pintarHeader(); pintarFilas();
+      bindEditableEvents();
     });
+    pintarHeader();
+    wrapper.appendChild(headerRow);
+    pintarFilas();
 
     cuerpo.appendChild(wrapper);
     seccion.appendChild(cab);
